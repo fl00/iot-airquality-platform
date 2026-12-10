@@ -63,6 +63,7 @@ A tag `vX.Y.Z` (protected: maintainers only; `X.Y.Z` must be the version in `ing
 | :--- | :--- |
 | `iot-airquality-ingestor-x86_64`, `-aarch64` | Static ingestor binaries; they embed their dependency list ([cargo-auditable](https://github.com/rust-secure-code/cargo-auditable)) |
 | `iot-airquality-ingestor-*.cdx.json` | CycloneDX SBOM of each binary |
+| `iot-airquality-ingestor-*-metadata.json` | SLSA provenance of each binary, recorded by the GitLab runner: source commit, pipeline, binary digest |
 | `iot-airquality-firmware.cdx.json` | CycloneDX SBOM of the firmware: libraries and Arduino framework. The firmware binary itself is not published, as it embeds the site credentials |
 | `*.sigstore.json` | Sigstore signature bundle of each file above |
 
@@ -77,7 +78,7 @@ cosign verify-blob --bundle "$FILE.sigstore.json" --certificate-oidc-issuer http
 cargo audit bin "$FILE"   # known vulnerabilities in the dependencies built into the binary
 ```
 
-The build jobs also keep a SLSA provenance statement of each binary in their artifacts (`artifacts-metadata.json`). `deploy-baremetal.sh` still installs a binary built on the host; installing releases is the next step (continuous deployment).
+`deploy-baremetal.sh` still installs a binary built on the host; installing releases is the next step (continuous deployment).
 
 ## Operations
 

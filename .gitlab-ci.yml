@@ -151,7 +151,7 @@ build:ingestor:
     - cargo auditable build --locked --release --target "$ARCH-unknown-linux-musl"
     - cp "target/$ARCH-unknown-linux-musl/release/iot-airquality-ingestor" "../iot-airquality-ingestor-$ARCH"
   artifacts:
-    name: ingestor-$ARCH
+    name: iot-airquality-ingestor-$ARCH  # also names the provenance: iot-airquality-ingestor-$ARCH-metadata.json
     paths: [iot-airquality-ingestor-$ARCH]
     expire_in: 30 days
 
