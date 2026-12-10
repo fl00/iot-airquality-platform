@@ -33,3 +33,5 @@ COPY dashboard/requirements.txt /tmp/dashboard-requirements.txt
 COPY ci/requirements.txt /tmp/ci-requirements.txt
 RUN python3 -m venv "${VIRTUAL_ENV}" \
  && pip install --no-cache-dir -r /tmp/dashboard-requirements.txt -r /tmp/ci-requirements.txt
+# The nanopb generator otherwise compiles this module into its own directory on first use.
+RUN protoc -I"${NANOPB_DIR}/generator/proto" --python_out="${NANOPB_DIR}/generator/proto" nanopb.proto
