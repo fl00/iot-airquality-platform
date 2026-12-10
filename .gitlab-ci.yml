@@ -169,8 +169,6 @@ build:ingestor:
   variables:
     CARGO_AUDITABLE_VERSION: 0.7.8
     RUNNER_GENERATE_ARTIFACTS_METADATA: "true"
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
   parallel:
     matrix:
       - ARCH: [x86_64, aarch64]
@@ -178,6 +176,8 @@ build:ingestor:
     - cd ingestor
     - rustup target add "$ARCH-unknown-linux-musl"
     - cargo install --locked --quiet cargo-auditable --version "$CARGO_AUDITABLE_VERSION"
+    # rust-lld for the other architecture only: the host's own builds need the system linker.
+    - if [ "$ARCH" != "$(uname -m)" ]; then export "CARGO_TARGET_$(echo "$ARCH" | tr a-z A-Z)_UNKNOWN_LINUX_MUSL_LINKER=rust-lld"; fi
     - cargo auditable build --locked --release --target "$ARCH-unknown-linux-musl"
     - cp "target/$ARCH-unknown-linux-musl/release/iot-airquality-ingestor" "../iot-airquality-ingestor-$ARCH"
   artifacts:
