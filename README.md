@@ -184,6 +184,8 @@ make test
 
 Security checks run in GitLab CI: Secret Detection, SAST and Dependency Scanning (with licences) in every pipeline, enforced by a security policy; fuzzing of the ingestor's packet decoding and of the firmware sensor parsers (`ingestor/fuzz`, `firmware/test_host/fuzz.sh`) every week; a DAST scan of the dashboard, running against the whole platform with simulated sensors (`scripts/dast-target.sh`), every month.
 
+Releases (tag `vX.Y.Z`) publish the ingestor binaries with a CycloneDX SBOM of the ingestor and of the firmware, all signed with Sigstore; see [deploy/README.md](deploy/README.md#releases). Firmware libraries are pinned to exact versions.
+
 Not covered by automation: the firmware on real hardware, and the browser side (JavaScript is only syntax-checked). Both are part of the [V1 validation](docs/V1_VALIDATION.md).
 
 ## Security
