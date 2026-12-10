@@ -25,6 +25,7 @@ workflow:
 
 variables:
   CI_IMAGE: $CI_REGISTRY_IMAGE/ci:latest
+  DAST_TARGET_IMAGE: $CI_REGISTRY_IMAGE/dast-target:$CI_COMMIT_SHORT_SHA
 
 stages:
   - image
@@ -196,22 +197,34 @@ fuzz:firmware-parsers:
     paths: [fuzz-artifacts/]
     expire_in: 30 days
 
-# The whole platform with simulated sensors runs as a service (scripts/dast-target.sh);
-# DAST crawls and attacks the dashboard through it.
-dast:
-  needs: []
+# The whole platform with simulated sensors runs as a service (scripts/dast-target.sh),
+# from an image holding this commit; DAST crawls and attacks the dashboard through it.
+.dast-schedule:
   rules:
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "DAST mensuel"
+
+dast:target-image:
+  extends: .dast-schedule
+  stage: build
+  image: docker:29.1
+  services: [docker:29.1-dind]
+  needs:
+    - job: ci-image
+      optional: true
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -f ci/dast-target.Dockerfile --build-arg CI_IMAGE="$CI_IMAGE" -t "$DAST_TARGET_IMAGE" .
+    - docker push "$DAST_TARGET_IMAGE"
+
+dast:
+  extends: .dast-schedule
+  needs: [dast:target-image]
   services:
-    - name: $CI_IMAGE
+    - name: $DAST_TARGET_IMAGE
       alias: platform
-      command:
-        - bash
-        - -c
-        - git clone -q "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" /w && cd /w && git checkout -q "$CI_COMMIT_SHA" && scripts/dast-target.sh
   variables:
     DAST_TARGET_URL: http://platform:8000
-    DAST_TARGET_CHECK_TIMEOUT: "900"
+    DAST_TARGET_CHECK_TIMEOUT: "300"
     DAST_FULL_SCAN: "true"
 
 # --- requirements -------------------------------------------------------------
