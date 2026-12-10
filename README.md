@@ -182,6 +182,8 @@ make test
 | End-to-end test (`scripts/e2e_test.py`) | A packet published over MQTT is stored in InfluxDB and shown by the dashboard; rejected packets; InfluxDB outage and recovery; real history query; daily health report and its alert; flush on SIGTERM. Runs against private, temporary instances of Mosquitto and InfluxDB: an existing database is never touched |
 | Firmware host test (`firmware/test_host/run.sh`) | Sensor parsers and Protobuf encoding, decoded by the Python bindings. Runs when `NANOPB_DIR` is set |
 
+Security checks run in GitLab CI: Secret Detection, SAST and Dependency Scanning (with licences) in every pipeline, enforced by a security policy; fuzzing of the ingestor's packet decoding and of the firmware sensor parsers (`ingestor/fuzz`, `firmware/test_host/fuzz.sh`) every week; a DAST scan of the dashboard, running against the whole platform with simulated sensors (`scripts/dast-target.sh`), every month.
+
 Not covered by automation: the firmware on real hardware, and the browser side (JavaScript is only syntax-checked). Both are part of the [V1 validation](docs/V1_VALIDATION.md).
 
 ## Security

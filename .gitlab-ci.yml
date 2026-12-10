@@ -4,8 +4,8 @@
 # ci:latest is built on main; a branch that changes the image builds and uses ci:<branch>.
 # To rebuild ci:latest by hand, run a pipeline on main with BUILD_CI_IMAGE=true.
 
-# Branch and tag pipelines only: the security templates below do not run in merge
-# request pipelines, and the merge request shows the branch pipeline anyway.
+# Branch and tag pipelines only: the policy scans run in branch pipelines, and the
+# merge request shows the branch pipeline anyway.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -32,18 +32,12 @@ stages:
   - test
   - build
   - dast
-  - secret-detection
 
+# Secret Detection, SAST and Dependency Scanning (SBOM, licences) are not configured here:
+# the scan execution policy of flmb-group/iot-airquality-platform-security-policy-project
+# adds them to every pipeline (Secure > Policies).
 include:
-  - template: Security/SAST.gitlab-ci.yml
-  - template: Security/Secret-Detection.gitlab-ci.yml
   - template: Security/DAST.gitlab-ci.yml
-
-sast:
-  stage: test
-
-secret_detection:
-  stage: secret-detection
 
 default:
   interruptible: true
