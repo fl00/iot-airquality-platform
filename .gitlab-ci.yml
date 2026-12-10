@@ -165,3 +165,19 @@ build:firmware:
     - pip install --no-cache-dir platformio==6.2.0
     - cp firmware/include/secrets.example.h firmware/include/secrets.h
     - cd firmware && pio run -e esp32dev -e esp32dev-mock
+
+# --- requirements -------------------------------------------------------------
+
+# Requirement R0 (iid 1, step 1 of the V1 commissioning): every automated check passes on main.
+# The other requirements (V1 exit criteria) are verified by hand.
+requirements:
+  stage: .post
+  image: busybox:1.37
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: [lint:rust, lint:python, lint:js, check:contracts, test:ingestor, test:e2e, test:firmware-host, build:ingestor, build:firmware]
+  script:
+    - mkdir -p tmp && echo '{"1":"passed"}' > tmp/requirements.json
+  artifacts:
+    reports:
+      requirements_v2: tmp/requirements.json

@@ -46,6 +46,15 @@ ALERT_URL=https://ntfy.sh/<a-topic-name-only-you-know>
 
 Any URL accepting a plain-text POST works (ntfy, self-hosted or not, or a webhook). The alert text contains device ids and figures, nothing else. Without `ALERT_URL`, alerts are visible with `systemctl --failed` and `journalctl -u iot-health-report`.
 
+To also track alerts in GitLab, add the URL and the authorization key of the project's HTTP alert endpoint (Settings > Monitor > Alerts, integration `health-report`, View credentials):
+
+```
+GITLAB_ALERT_URL=https://gitlab.com/flmb-group/iot-airquality-platform/alerts/notify/health-report/<id>.json
+GITLAB_ALERT_TOKEN=<authorization key>
+```
+
+Each problem becomes one GitLab alert, and "Create an incident" in the alert settings opens an incident for it. The repeats of a problem on the following days are grouped into the same alert. Alerts are not resolved automatically: resolve them in GitLab once the problem is fixed. The host needs outbound HTTPS access to gitlab.com.
+
 ## Operations
 
 ```bash

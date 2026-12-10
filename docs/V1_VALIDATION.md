@@ -40,9 +40,9 @@ Run once at commissioning. Expected behaviour is specified in "Behaviour on Fail
 
 ## 4. Monitoring During the Period
 
-**Daily, automatic.** The health report runs at 07:00 ([`deploy/README.md`](../deploy/README.md#alerts)). Set `ALERT_URL` before the period starts, and provoke one alert (power off a node for 15 minutes, then run `sudo systemctl start iot-health-report`) to check that it reaches you.
+**Daily, automatic.** The health report runs at 07:00 ([`deploy/README.md`](../deploy/README.md#alerts)). Set `ALERT_URL`, `GITLAB_ALERT_URL` and `GITLAB_ALERT_TOKEN` before the period starts, and provoke one alert (power off a node for 15 minutes, then run `sudo systemctl start iot-health-report`) to check that it reaches you and opens a GitLab incident.
 
-**Weekly, about ten minutes.** Read the last seven days of the report and copy anything notable into the feedback log (section 7):
+**Weekly, about ten minutes.** Open an issue from the "Revue hebdomadaire" template (one per weekly iteration), read the last seven days of the report and record anything notable as an observation (section 7):
 
 ```bash
 column -s, -t /var/lib/iot-airquality/health.csv | tail -n 25
@@ -86,7 +86,7 @@ A boundary with few measurements (low `count`) was not reached during the period
 
 ## 6. Exit Criteria
 
-V1 is validated when all of the following hold over **21 consecutive days**:
+V1 is validated when all of the following hold over **21 consecutive days**. They are tracked as GitLab requirements R1 to R6 (Plan > Requirements); R0 is step 1 of the commissioning, satisfied by the CI pipeline on `main`. The fault checks of section 3 are GitLab test cases.
 
 1. Completeness of at least 99 % for every node.
 2. No unexplained service restart, and no manual intervention needed to keep data flowing.
@@ -99,10 +99,6 @@ These thresholds are a starting proposal; adjust them before the period starts, 
 
 ## 7. Feedback Log
 
-One line per observation, as it happens. Keep it factual: what was seen, not the fix.
+One GitLab issue per observation, as it happens, created from the "Observation V1" template: date, area (`area::*` label), observation, impact, idea for V2. Keep it factual: what was seen, not the fix. The "Zones" board shows the observations by area.
 
-| Date | Area (node / ingestor / storage / dashboard / hardware) | Observation | Impact | Idea for V2 |
-| :--- | :--- | :--- | :--- | :--- |
-| | | | | |
-
-At the end of the period, group the entries by area and compare them with the "Deferred to V2" table of ADR 0005: an optimisation enters V2 only if an entry justifies it.
+At the end of the period, group the observations by area and compare them with the epic "V2 - Évolutions candidates", which holds one issue per item of the "Deferred to V2" table of ADR 0005: an optimisation enters V2 only if an observation justifies it. Link the observation to the issue and change its label from `status::conditional` to `status::triggered`.

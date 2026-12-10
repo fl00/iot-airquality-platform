@@ -41,12 +41,13 @@ QUIET = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class AlertReceiver(http.server.BaseHTTPRequestHandler):
-    """Stands for the ALERT_URL of the health report."""
+    """Stands for ALERT_URL (path /) and GITLAB_ALERT_URL (path /gitlab) of the health report."""
 
-    received = []
+    received = []  # (path, Authorization header, body)
 
     def do_POST(self):
-        AlertReceiver.received.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        AlertReceiver.received.append((self.path, self.headers.get("Authorization"), body))
         self.send_response(200)
         self.end_headers()
 
@@ -221,15 +222,20 @@ def main():
         health_csv = os.path.join(workdir, "health.csv")
         report = subprocess.run(
             [sys.executable, os.path.join(BASE, "deploy", "health-report.py")], capture_output=True, text=True,
-            env=dict(env, HEALTH_CSV=health_csv, ALERT_URL=f"http://127.0.0.1:{ALERT_PORT}/"))
+            env=dict(env, HEALTH_CSV=health_csv, ALERT_URL=f"http://127.0.0.1:{ALERT_PORT}/",
+                     GITLAB_ALERT_URL=f"http://127.0.0.1:{ALERT_PORT}/gitlab", GITLAB_ALERT_TOKEN="e2e-key"))
         assert report.returncode == 1, f"4 points in a day must raise an alert: {report.stderr}"
         with open(health_csv) as f:
             line = next(csv.DictReader(f))
         assert (line["device_id"], line["points_24h"], line["missing_by_seq"], line["node_reboots"]) == \
             (DEVICE, "4", "2", "1"), line
         assert line["packets_dropped_total"] == "3" and "completeness" in line["alerts"], line
-        assert len(AlertReceiver.received) == 1 and DEVICE in AlertReceiver.received[0], AlertReceiver.received
-        print("  ok  health report logs points, gaps and reboots, and sends the alert")
+        plain = [body for path, _, body in AlertReceiver.received if path == "/"]
+        assert len(plain) == 1 and DEVICE in plain[0], AlertReceiver.received
+        gitlab = [(auth, json.loads(body)) for path, auth, body in AlertReceiver.received if path == "/gitlab"]
+        assert any(auth == "Bearer e2e-key" and DEVICE in alert["title"] and alert["fingerprint"] == f"{DEVICE}:completeness N % over N h"
+                   for auth, alert in gitlab), gitlab
+        print("  ok  health report logs points, gaps and reboots, and sends the alert to ntfy and GitLab")
 
         # --- 7. SIGTERM flushes the pending batch --------------------------------------
         publish(DEVICE, packet(DEVICE, seq=2, ts=now - 15, co2=700))
