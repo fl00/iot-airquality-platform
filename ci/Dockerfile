@@ -1,9 +1,9 @@
 # CI image: everything `make test` needs, so that jobs install nothing at run time.
 # Built by the `ci-image` job when this file or ci/requirements.txt changes;
 # bump CI_IMAGE_TAG in .gitlab-ci.yml at the same time.
-FROM influxdb:2.7@sha256:b8d940ca9376f85118260f5b6bd236b8a00b1749c3350c5578d4cde8e27f31f2 AS influx
+FROM docker.io/library/influxdb:2.7@sha256:b8d940ca9376f85118260f5b6bd236b8a00b1749c3350c5578d4cde8e27f31f2 AS influx
 
-FROM rust:1.100-bookworm
+FROM docker.io/library/rust:1.100-bookworm
 
 ARG NEXTEST_VERSION=0.9.152
 ARG LLVM_COV_VERSION=0.9.4
