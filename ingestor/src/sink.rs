@@ -1,9 +1,9 @@
 //! InfluxDB v2 writer (line protocol over HTTP).
 
-use std::fmt::Write;
-use std::time::Duration;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::StatusCode;
+use std::fmt::Write;
+use std::time::Duration;
 
 use crate::config::AppConfig;
 
@@ -51,7 +51,10 @@ impl InfluxDbSink {
             HeaderValue::from_str(&format!("Token {}", config.influx_token))
                 .expect("INFLUXDB_TOKEN contains characters that are not valid in an HTTP header"),
         );
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
 
         let client = reqwest::Client::builder()
             .default_headers(headers)
@@ -83,7 +86,11 @@ impl InfluxDbSink {
         if status.is_success() {
             return Ok(());
         }
-        let detail = format!("HTTP {}: {}", status, response.text().await.unwrap_or_default());
+        let detail = format!(
+            "HTTP {}: {}",
+            status,
+            response.text().await.unwrap_or_default()
+        );
         if status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY {
             Err(WriteError::Rejected(detail))
         } else {
@@ -167,7 +174,13 @@ mod tests {
         s.co2_ppm = 0;
         s.pressure_hpa = 0.0;
         let line = format_line_protocol(&[s]);
-        assert!(!line.contains("co2=") && !line.contains("pressure="), "{line}");
-        assert!(line.starts_with("air_quality,device_id=kitchen temperature="), "{line}");
+        assert!(
+            !line.contains("co2=") && !line.contains("pressure="),
+            "{line}"
+        );
+        assert!(
+            line.starts_with("air_quality,device_id=kitchen temperature="),
+            "{line}"
+        );
     }
 }

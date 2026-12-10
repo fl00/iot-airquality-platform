@@ -3,6 +3,7 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
+#[allow(clippy::enum_variant_names)] // variant names follow the .proto (STATUS_*), as prost generates them
 pub enum SensorStatus {
     StatusOk = 0,
     StatusWarmingUp = 1,

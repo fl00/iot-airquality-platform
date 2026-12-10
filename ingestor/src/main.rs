@@ -39,17 +39,31 @@ const MIN_VALID_UNIX_SECS: u64 = 1_000_000_000;
 /// Same rule as the wire contract: `[A-Za-z0-9_-]{1,31}`.
 fn is_valid_device_id(id: &str) -> bool {
     (1..=31).contains(&id.len())
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn is_finite_sample(s: &FullSample) -> bool {
-    [s.temperature_celsius, s.humidity_percent, s.pm25_ug_m3, s.pm10_ug_m3, s.tvoc_ppb, s.pressure_hpa, s.static_iaq]
-        .iter()
-        .all(|v| v.is_finite())
+    [
+        s.temperature_celsius,
+        s.humidity_percent,
+        s.pm25_ug_m3,
+        s.pm10_ug_m3,
+        s.tvoc_ppb,
+        s.pressure_hpa,
+        s.static_iaq,
+    ]
+    .iter()
+    .all(|v| v.is_finite())
 }
 
 /// Decodes and validates one MQTT message. `Err` carries the reason for the drop.
-fn parse_packet(topic: &str, payload: &[u8], metrics: &IngestorMetrics) -> Result<MetricSample, String> {
+fn parse_packet(
+    topic: &str,
+    payload: &[u8],
+    metrics: &IngestorMetrics,
+) -> Result<MetricSample, String> {
     let packet = AirQualityPacket::decode(payload).map_err(|e| {
         metrics.record_packet_dropped();
         format!("Protobuf decode failed: {e}")
@@ -62,18 +76,27 @@ fn parse_packet(topic: &str, payload: &[u8], metrics: &IngestorMetrics) -> Resul
     // Anti-spoofing: the topic sensors/<id>/airquality must carry the payload id.
     if topic.split('/').nth(1) != Some(packet.device_id.as_str()) {
         metrics.record_packet_spoofed();
-        return Err(format!("topic does not match payload id '{}'", packet.device_id));
+        return Err(format!(
+            "topic does not match payload id '{}'",
+            packet.device_id
+        ));
     }
     let Some(full) = packet.full_sample.filter(is_finite_sample) else {
         metrics.record_packet_dropped();
-        return Err(format!("missing or non-finite sample from '{}'", packet.device_id));
+        return Err(format!(
+            "missing or non-finite sample from '{}'",
+            packet.device_id
+        ));
     };
 
     // A device without a synchronised clock sends 0: use the reception time instead.
     let timestamp_sec = if packet.base_timestamp_sec >= MIN_VALID_UNIX_SECS {
         packet.base_timestamp_sec
     } else {
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
     };
     metrics.record_packet_valid(&packet.device_id, timestamp_sec);
 
@@ -97,28 +120,46 @@ fn parse_packet(topic: &str, payload: &[u8], metrics: &IngestorMetrics) -> Resul
 }
 
 /// Writes the buffer to InfluxDB. Returns false when the samples were kept for a later retry.
-async fn flush(sink: &InfluxDbSink, metrics: &IngestorMetrics, buffer: &mut Vec<MetricSample>) -> bool {
+async fn flush(
+    sink: &InfluxDbSink,
+    metrics: &IngestorMetrics,
+    buffer: &mut Vec<MetricSample>,
+) -> bool {
     if buffer.is_empty() {
         return true;
     }
     let start = Instant::now();
     let res = sink.write_batch(buffer).await;
-    metrics.record_batch_result(buffer.len() as u64, start.elapsed().as_millis() as u64, res.is_ok());
+    metrics.record_batch_result(
+        buffer.len() as u64,
+        start.elapsed().as_millis() as u64,
+        res.is_ok(),
+    );
     let written = match res {
         Ok(()) => true,
         Err(WriteError::Rejected(detail)) => {
-            error!("[Influx] {} samples rejected and dropped: {}", buffer.len(), detail);
+            error!(
+                "[Influx] {} samples rejected and dropped: {}",
+                buffer.len(),
+                detail
+            );
             true
         }
         Err(WriteError::Retryable(detail)) => {
-            warn!("[Influx] Write failed, {} samples kept for retry: {}", buffer.len(), detail);
+            warn!(
+                "[Influx] Write failed, {} samples kept for retry: {}",
+                buffer.len(),
+                detail
+            );
             false
         }
     };
     if written {
         buffer.clear();
     }
-    metrics.influx_buffered_samples.store(buffer.len() as u64, Ordering::Relaxed);
+    metrics
+        .influx_buffered_samples
+        .store(buffer.len() as u64, Ordering::Relaxed);
     written
 }
 
@@ -164,7 +205,9 @@ async fn run_batch_writer(
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .with(tracing_subscriber::fmt::layer().compact())
         .init();
 
@@ -179,7 +222,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Local consumers only: the dashboard runs on the same host. A busy port stops the
     // service, since the dashboard would otherwise stay empty without explanation.
     let listener = TcpListener::bind(("127.0.0.1", config.http_port)).await?;
-    tokio::spawn(metrics::run_http_server(listener, metrics.clone(), stream_tx.clone()));
+    tokio::spawn(metrics::run_http_server(
+        listener,
+        metrics.clone(),
+        stream_tx.clone(),
+    ));
 
     // The channel decouples MQTT reception from InfluxDB I/O.
     let (sample_tx, sample_rx) = mpsc::channel::<MetricSample>(1024);
@@ -258,7 +305,11 @@ mod tests {
         AirQualityPacket {
             device_id: device_id.into(),
             base_timestamp_sec: 1_794_000_000,
-            full_sample: Some(FullSample { co2_ppm: 600, pressure_hpa: pressure, ..Default::default() }),
+            full_sample: Some(FullSample {
+                co2_ppm: 600,
+                pressure_hpa: pressure,
+                ..Default::default()
+            }),
             ..Default::default()
         }
         .encode_to_vec()
@@ -279,7 +330,10 @@ mod tests {
     fn valid_packet_is_accepted_with_device_time() {
         let m = IngestorMetrics::new();
         let s = parse_packet("sensors/kitchen/airquality", &encode("kitchen", 1013.0), &m).unwrap();
-        assert_eq!((s.device_id.as_str(), s.co2_ppm, s.timestamp_ns), ("kitchen", 600, 1_794_000_000_000_000_000));
+        assert_eq!(
+            (s.device_id.as_str(), s.co2_ppm, s.timestamp_ns),
+            ("kitchen", 600, 1_794_000_000_000_000_000)
+        );
     }
 
     #[test]
@@ -287,7 +341,12 @@ mod tests {
         let m = IngestorMetrics::new();
         assert!(parse_packet("sensors/other/airquality", &encode("kitchen", 1013.0), &m).is_err());
         assert!(parse_packet("sensors/a b/airquality", &encode("a b", 1013.0), &m).is_err());
-        assert!(parse_packet("sensors/kitchen/airquality", &encode("kitchen", f32::NAN), &m).is_err());
+        assert!(parse_packet(
+            "sensors/kitchen/airquality",
+            &encode("kitchen", f32::NAN),
+            &m
+        )
+        .is_err());
         assert!(parse_packet("sensors/kitchen/airquality", b"\xff\xff", &m).is_err());
         assert_eq!(m.packets_dropped_total.load(Ordering::Relaxed), 4);
         assert_eq!(m.packets_spoofed_total.load(Ordering::Relaxed), 1);

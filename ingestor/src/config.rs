@@ -26,7 +26,9 @@ fn non_empty(key: &str) -> Option<String> {
 /// silently falling back to the default would hide the mistake.
 fn env_or<T: FromStr>(key: &str, default: T) -> T {
     match non_empty(key) {
-        Some(raw) => raw.parse().unwrap_or_else(|_| panic!("{key}: invalid value '{raw}'")),
+        Some(raw) => raw
+            .parse()
+            .unwrap_or_else(|_| panic!("{key}: invalid value '{raw}'")),
         None => default,
     }
 }
@@ -42,7 +44,8 @@ impl AppConfig {
             influx_org: env_or("INFLUXDB_ORG", "baremetal-iot".to_string()),
             influx_bucket: env_or("INFLUXDB_BUCKET", "airquality".to_string()),
             // No default on purpose: a missing token must fail at start-up, not at the first write.
-            influx_token: non_empty("INFLUXDB_TOKEN").expect("INFLUXDB_TOKEN is not set (see .env.example)"),
+            influx_token: non_empty("INFLUXDB_TOKEN")
+                .expect("INFLUXDB_TOKEN is not set (see .env.example)"),
             batch_size: env_or("INGESTOR_BATCH_SIZE", 12),
             flush_interval_secs: env_or("INGESTOR_FLUSH_INTERVAL_SECS", 30),
             http_port: env_or("METRICS_PORT", 9100),

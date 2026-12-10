@@ -1,0 +1,5 @@
+# Python tools of the CI image, on top of dashboard/requirements.txt.
+# protobuf: runtime of the generated bindings (needs >= the version that generated them).
+protobuf==7.37.0
+paho-mqtt==2.2.0
+ruff==0.17.6
