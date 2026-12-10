@@ -59,9 +59,11 @@ impl IngestorMetrics {
 
     pub fn record_batch_result(&self, points_count: u64, latency_ms: u64, is_success: bool) {
         self.influx_batches_total.fetch_add(1, Ordering::Relaxed);
-        self.influx_last_batch_latency_ms.store(latency_ms, Ordering::Relaxed);
+        self.influx_last_batch_latency_ms
+            .store(latency_ms, Ordering::Relaxed);
         if is_success {
-            self.influx_points_written_total.fetch_add(points_count, Ordering::Relaxed);
+            self.influx_points_written_total
+                .fetch_add(points_count, Ordering::Relaxed);
         } else {
             self.influx_errors_total.fetch_add(1, Ordering::Relaxed);
         }
@@ -71,26 +73,79 @@ impl IngestorMetrics {
     pub fn render_prometheus_text(&self) -> String {
         let load = |v: &AtomicU64| v.load(Ordering::Relaxed);
         let rows = [
-            ("iot_packets_received_total", "counter", "MQTT messages received", load(&self.packets_received_total)),
-            ("iot_packets_valid_total", "counter", "Packets accepted", load(&self.packets_valid_total)),
-            ("iot_packets_dropped_total", "counter", "Packets rejected, all causes", load(&self.packets_dropped_total)),
-            ("iot_packets_spoofed_total", "counter", "Packets rejected: topic id differs from payload id", load(&self.packets_spoofed_total)),
-            ("iot_influx_batches_total", "counter", "InfluxDB write attempts", load(&self.influx_batches_total)),
-            ("iot_influx_points_written_total", "counter", "Samples written to InfluxDB", load(&self.influx_points_written_total)),
-            ("iot_influx_errors_total", "counter", "Failed InfluxDB write attempts", load(&self.influx_errors_total)),
-            ("iot_influx_last_batch_latency_ms", "gauge", "Duration of the last InfluxDB write attempt", load(&self.influx_last_batch_latency_ms)),
-            ("iot_influx_buffered_samples", "gauge", "Samples waiting in memory for the next InfluxDB write", load(&self.influx_buffered_samples)),
+            (
+                "iot_packets_received_total",
+                "counter",
+                "MQTT messages received",
+                load(&self.packets_received_total),
+            ),
+            (
+                "iot_packets_valid_total",
+                "counter",
+                "Packets accepted",
+                load(&self.packets_valid_total),
+            ),
+            (
+                "iot_packets_dropped_total",
+                "counter",
+                "Packets rejected, all causes",
+                load(&self.packets_dropped_total),
+            ),
+            (
+                "iot_packets_spoofed_total",
+                "counter",
+                "Packets rejected: topic id differs from payload id",
+                load(&self.packets_spoofed_total),
+            ),
+            (
+                "iot_influx_batches_total",
+                "counter",
+                "InfluxDB write attempts",
+                load(&self.influx_batches_total),
+            ),
+            (
+                "iot_influx_points_written_total",
+                "counter",
+                "Samples written to InfluxDB",
+                load(&self.influx_points_written_total),
+            ),
+            (
+                "iot_influx_errors_total",
+                "counter",
+                "Failed InfluxDB write attempts",
+                load(&self.influx_errors_total),
+            ),
+            (
+                "iot_influx_last_batch_latency_ms",
+                "gauge",
+                "Duration of the last InfluxDB write attempt",
+                load(&self.influx_last_batch_latency_ms),
+            ),
+            (
+                "iot_influx_buffered_samples",
+                "gauge",
+                "Samples waiting in memory for the next InfluxDB write",
+                load(&self.influx_buffered_samples),
+            ),
         ];
 
         let mut out = String::with_capacity(2048);
         for (name, kind, help, value) in rows {
-            let _ = write!(out, "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n\n");
+            let _ = write!(
+                out,
+                "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n\n"
+            );
         }
-        out.push_str("# HELP iot_sensor_last_seen_seconds Unix time of the last accepted packet per node\n");
+        out.push_str(
+            "# HELP iot_sensor_last_seen_seconds Unix time of the last accepted packet per node\n",
+        );
         out.push_str("# TYPE iot_sensor_last_seen_seconds gauge\n");
         if let Ok(map) = self.sensor_last_seen.read() {
             for (device_id, ts) in map.iter() {
-                let _ = writeln!(out, "iot_sensor_last_seen_seconds{{device_id=\"{device_id}\"}} {ts}");
+                let _ = writeln!(
+                    out,
+                    "iot_sensor_last_seen_seconds{{device_id=\"{device_id}\"}} {ts}"
+                );
             }
         }
         out
@@ -156,7 +211,11 @@ pub async fn run_http_server(
     loop {
         match listener.accept().await {
             Ok((socket, _)) => {
-                tokio::spawn(handle_connection(socket, metrics.clone(), stream_tx.subscribe()));
+                tokio::spawn(handle_connection(
+                    socket,
+                    metrics.clone(),
+                    stream_tx.subscribe(),
+                ));
             }
             Err(e) => warn!("[HTTP] Accept error: {}", e),
         }
@@ -187,7 +246,9 @@ async fn handle_connection(
         );
         let _ = socket.write_all(response.as_bytes()).await;
     } else {
-        let _ = socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let _ = socket
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
     }
 }
 
@@ -201,7 +262,11 @@ async fn serve_stream(mut socket: TcpStream, mut events: broadcast::Receiver<Arc
     loop {
         match events.recv().await {
             Ok(event) => {
-                if socket.write_all(format!("data: {event}\n\n").as_bytes()).await.is_err() {
+                if socket
+                    .write_all(format!("data: {event}\n\n").as_bytes())
+                    .await
+                    .is_err()
+                {
                     return;
                 }
             }
