@@ -102,7 +102,7 @@ The same port serves `GET /metrics` (Prometheus text format).
 | Node has no synchronised clock and is offline | Packets are not queued (they could not be dated on replay) | Yes, until NTP has synchronised once |
 | A sensor is disconnected | Its fields are 0, `status` = degraded; CO2 and pressure are not stored; the dashboard shows "Capteur manquant" | That sensor's values only |
 | Node stops publishing | Dashboard shows "Hors ligne" after 30 s | — |
-| Invalid packet (bad id, topic mismatch, non-finite value, undecodable) | Dropped and counted in `iot_packets_dropped_total` | That packet |
+| Invalid packet (bad id, topic mismatch, non-finite value, timestamp beyond 2262, undecodable) | Dropped and counted in `iot_packets_dropped_total` | That packet |
 | InfluxDB rejects a batch (malformed, or older than the retention period) | Batch dropped and logged; not retried | That batch |
 | InfluxDB unreachable or failing | Up to 5,000 samples are kept in memory (about 7 h for one node) and retried every 30 s | None up to the buffer size; then the oldest samples |
 | Ingestor stopped (`systemctl stop`, Ctrl-C) | Pending batch is written before exit | None for accepted packets |
