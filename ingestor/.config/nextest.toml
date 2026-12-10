@@ -1,0 +1,6 @@
+# CI profile: JUnit report shown in GitLab merge requests (target/nextest/ci/junit.xml).
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"

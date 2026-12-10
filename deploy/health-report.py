@@ -63,7 +63,7 @@ def per_device(query: str) -> dict:
 def ingestor_metrics() -> dict:
     with urllib.request.urlopen(METRICS_URL, timeout=10) as response:
         lines = response.read().decode().splitlines()
-    return {name: float(value) for name, value in (l.split() for l in lines if l.startswith("iot_") and "{" not in l)}
+    return {name: float(value) for name, value in (line.split() for line in lines if line.startswith("iot_") and "{" not in line)}
 
 
 def service_restarts(unit: str) -> str:
