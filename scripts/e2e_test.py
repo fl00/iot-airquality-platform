@@ -27,6 +27,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# The checks below are assert statements, which python -O and PYTHONOPTIMIZE remove.
+if not __debug__:
+    sys.exit("e2e_test.py checks with assert: run it without -O or PYTHONOPTIMIZE")
+
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(BASE, "firmware", "tools"))
 
