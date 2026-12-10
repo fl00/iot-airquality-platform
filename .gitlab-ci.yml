@@ -4,6 +4,9 @@
 # ci:latest is built on main; a branch that changes the image, and a tag, build and use
 # ci:<branch or tag>.
 # To rebuild ci:latest by hand, run a pipeline on main with BUILD_CI_IMAGE=true.
+#
+# Jobs run on the project's own runners, on an ARM64 host (ci/RUNNER.md); the GitLab.com
+# shared runners are disabled for this project.
 
 # Branch and tag pipelines only: the policy scans run in branch pipelines, and the
 # merge request shows the branch pipeline anyway.
@@ -51,16 +54,27 @@ include:
 default:
   interruptible: true
 
+# Image builds use rootless Buildah (user "build", no privileged mode) on the runner
+# tagged `buildah`, the only one allowed the user namespaces it needs (ci/RUNNER.md).
+.buildah:
+  image:
+    name: quay.io/buildah/stable:v1.46.1
+    docker:
+      user: build
+  tags: [buildah]
+  variables:
+    BUILDAH_ISOLATION: chroot
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | buildah login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+
 ci-image:
+  extends: .buildah
   stage: image
-  image: docker:29.1
-  services: [docker:29.1-dind]
   rules:
     - if: $BUILD_CI_IMAGE == "true"
   script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-    - docker build -f ci/Dockerfile -t "$CI_IMAGE" .
-    - docker push "$CI_IMAGE"
+    - buildah build -f ci/Dockerfile -t "$CI_IMAGE" .
+    - buildah push "$CI_IMAGE"
 
 .in-ci-image:
   image: $CI_IMAGE
@@ -146,6 +160,8 @@ test:firmware-host:
 # aarch64 covers the Raspberry Pi (64-bit OS) and an Ubuntu VM on Apple Silicon.
 # cargo-auditable embeds the dependency list in the binary: `cargo audit bin` checks a
 # deployed binary for known vulnerabilities. The runner adds a SLSA provenance statement.
+# Both targets build on the same machine: the ingestor has no C dependency, so the
+# linker bundled with Rust (rust-lld) cross-links the other architecture.
 build:ingestor:
   stage: build
   image: rust:1.100-alpine
@@ -153,15 +169,14 @@ build:ingestor:
   variables:
     CARGO_AUDITABLE_VERSION: 0.7.8
     RUNNER_GENERATE_ARTIFACTS_METADATA: "true"
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
   parallel:
     matrix:
-      - ARCH: x86_64
-        RUNNER: saas-linux-small-amd64
-      - ARCH: aarch64
-        RUNNER: saas-linux-small-arm64
-  tags: [$RUNNER]
+      - ARCH: [x86_64, aarch64]
   script:
     - cd ingestor
+    - rustup target add "$ARCH-unknown-linux-musl"
     - cargo install --locked --quiet cargo-auditable --version "$CARGO_AUDITABLE_VERSION"
     - cargo auditable build --locked --release --target "$ARCH-unknown-linux-musl"
     - cp "target/$ARCH-unknown-linux-musl/release/iot-airquality-ingestor" "../iot-airquality-ingestor-$ARCH"
@@ -234,11 +249,13 @@ release:
   variables:
     GIT_DEPTH: "0"
     COSIGN_VERSION: 3.1.6
-    COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+    COSIGN_SHA256_amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+    COSIGN_SHA256_arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
     GLAB_ENABLE_CI_AUTOLOGIN: "true"
   script:
-    - wget -qO /usr/local/bin/cosign "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-amd64"
-    - echo "$COSIGN_SHA256  /usr/local/bin/cosign" | sha256sum -c -
+    - if [ "$(uname -m)" = aarch64 ]; then A=arm64 SUM=$COSIGN_SHA256_arm64; else A=amd64 SUM=$COSIGN_SHA256_amd64; fi
+    - wget -qO /usr/local/bin/cosign "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-$A"
+    - echo "$SUM  /usr/local/bin/cosign" | sha256sum -c -
     - chmod +x /usr/local/bin/cosign
     - mkdir dist && mv iot-airquality-* dist/
     - for f in dist/*; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"; done
@@ -287,17 +304,14 @@ fuzz:firmware-parsers:
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "DAST mensuel"
 
 dast:target-image:
-  extends: .dast-schedule
+  extends: [.dast-schedule, .buildah]
   stage: build
-  image: docker:29.1
-  services: [docker:29.1-dind]
   needs:
     - job: ci-image
       optional: true
   script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-    - docker build -f ci/dast-target.Dockerfile --build-arg CI_IMAGE="$CI_IMAGE" -t "$DAST_TARGET_IMAGE" .
-    - docker push "$DAST_TARGET_IMAGE"
+    - buildah build -f ci/dast-target.Dockerfile --build-arg CI_IMAGE="$CI_IMAGE" -t "$DAST_TARGET_IMAGE" .
+    - buildah push "$DAST_TARGET_IMAGE"
 
 # rules repeated here: the template's own rules for `dast` would win over `extends`.
 dast:

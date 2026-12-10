@@ -28,12 +28,14 @@ RUN rustup toolchain install nightly --profile minimal \
  && cargo install --locked --quiet cargo-audit --version "${CARGO_AUDIT_VERSION}" \
  && rm -rf /usr/local/cargo/registry
 
+# Prebuilt tools for the build machine's architecture (x86_64 or aarch64).
 RUN rustup component add clippy rustfmt llvm-tools-preview \
- && curl -fsSL "https://get.nexte.st/${NEXTEST_VERSION}/linux" | tar -xz -C /usr/local/cargo/bin \
- && curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/cargo/bin
+ && ARCH="$(uname -m)" \
+ && curl -fsSL "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-${ARCH}-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/cargo/bin \
+ && curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${LLVM_COV_VERSION}/cargo-llvm-cov-${ARCH}-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/cargo/bin
 
 # protoc pinned to the version that generated firmware/tools/proto/air_quality_pb2.py
-RUN curl -fsSL -o /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip" \
+RUN curl -fsSL -o /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-$(uname -m | sed s/aarch64/aarch_64/).zip" \
  && unzip -q /tmp/protoc.zip -d /usr/local bin/protoc 'include/*' && rm /tmp/protoc.zip
 
 ENV NANOPB_DIR=/opt/nanopb
