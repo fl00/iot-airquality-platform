@@ -25,6 +25,7 @@ workflow:
 
 variables:
   CI_IMAGE: $CI_REGISTRY_IMAGE/ci:latest
+  RELEASE_TAG_PATTERN: /^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/
   DAST_TARGET_IMAGE: $CI_REGISTRY_IMAGE/dast-target:$CI_COMMIT_SHORT_SHA
 
 stages:
@@ -32,6 +33,7 @@ stages:
   - lint
   - test
   - build
+  - release
   - dast
 
 # Secret Detection, SAST and Dependency Scanning (SBOM, licences) are not configured here:
@@ -127,10 +129,15 @@ test:firmware-host:
 
 # Static (musl) binaries: they run on any Linux distribution of the same architecture.
 # aarch64 covers the Raspberry Pi (64-bit OS) and an Ubuntu VM on Apple Silicon.
+# cargo-auditable embeds the dependency list in the binary: `cargo audit bin` checks a
+# deployed binary for known vulnerabilities. The runner adds a SLSA provenance statement.
 build:ingestor:
   stage: build
   image: rust:1.100-alpine
   needs: []
+  variables:
+    CARGO_AUDITABLE_VERSION: 0.7.8
+    RUNNER_GENERATE_ARTIFACTS_METADATA: "true"
   parallel:
     matrix:
       - ARCH: x86_64
@@ -140,14 +147,31 @@ build:ingestor:
   tags: [$RUNNER]
   script:
     - cd ingestor
-    - cargo build --locked --release --target "$ARCH-unknown-linux-musl"
+    - cargo install --locked --quiet cargo-auditable --version "$CARGO_AUDITABLE_VERSION"
+    - cargo auditable build --locked --release --target "$ARCH-unknown-linux-musl"
     - cp "target/$ARCH-unknown-linux-musl/release/iot-airquality-ingestor" "../iot-airquality-ingestor-$ARCH"
   artifacts:
     name: ingestor-$ARCH
     paths: [iot-airquality-ingestor-$ARCH]
     expire_in: 30 days
 
-# Compile check only: the firmware embeds Wi-Fi and MQTT credentials (secrets.h),
+# SBOM of both binaries (one per target: dependencies can differ by platform).
+sbom:ingestor:
+  extends: .in-ci-image
+  stage: build
+  script:
+    - cd ingestor
+    - |
+      for ARCH in x86_64 aarch64; do
+        cargo cyclonedx --format json --spec-version 1.5 --target "$ARCH-unknown-linux-musl" \
+          --override-filename "iot-airquality-ingestor-$ARCH.cdx"
+      done
+    - mv iot-airquality-ingestor-*.cdx.json ..
+  artifacts:
+    paths: [iot-airquality-ingestor-*.cdx.json]
+    expire_in: 30 days
+
+# Compile check and SBOM only: the firmware embeds Wi-Fi and MQTT credentials (secrets.h),
 # so a binary built here with the placeholder values is not published.
 build:firmware:
   stage: build
@@ -162,6 +186,50 @@ build:firmware:
     - pip install --no-cache-dir platformio==6.2.0
     - cp firmware/include/secrets.example.h firmware/include/secrets.h
     - cd firmware && pio run -e esp32dev -e esp32dev-mock
+    - python3 tools/sbom.py "${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}" > ../iot-airquality-firmware.cdx.json
+  artifacts:
+    paths: [iot-airquality-firmware.cdx.json]
+    expire_in: 30 days
+
+# --- release ------------------------------------------------------------------
+# Pushing a tag vX.Y.Z (protected: maintainers only) publishes a release: the ingestor
+# binaries and the SBOMs go to the generic package registry, each with a Sigstore
+# signature bundle (keyless: the certificate names this pipeline). See deploy/README.md.
+
+check:version:
+  stage: lint
+  image: busybox:1.37
+  rules:
+    - if: $CI_COMMIT_TAG =~ $RELEASE_TAG_PATTERN
+  script:
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - grep -qx "version = \"${VERSION%%-*}\"" ingestor/Cargo.toml || { echo "tag $CI_COMMIT_TAG does not match the version in ingestor/Cargo.toml"; exit 1; }
+
+# No `needs`: runs only once every lint, test, build and policy scan job of the tag has passed.
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:v1.138.0
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ $RELEASE_TAG_PATTERN
+  dependencies: [build:ingestor, sbom:ingestor, build:firmware]
+  id_tokens:
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
+  variables:
+    GIT_DEPTH: "0"
+    COSIGN_VERSION: 3.1.6
+    COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+    GLAB_ENABLE_CI_AUTOLOGIN: "true"
+  script:
+    - wget -qO /usr/local/bin/cosign "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-amd64"
+    - echo "$COSIGN_SHA256  /usr/local/bin/cosign" | sha256sum -c -
+    - chmod +x /usr/local/bin/cosign
+    - mkdir dist && mv iot-airquality-* dist/
+    - for f in dist/*; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"; done
+    - PREVIOUS=$(git describe --tags --abbrev=0 "$CI_COMMIT_TAG^" 2>/dev/null || true)
+    - git log --no-merges --format='- %s (%h)' "${PREVIOUS:+$PREVIOUS..}$CI_COMMIT_TAG" > release-notes.md
+    - glab release create "$CI_COMMIT_TAG" dist/* --use-package-registry --package-name iot-airquality-platform --notes-file release-notes.md
 
 # --- scheduled security jobs --------------------------------------------------
 # Run by the pipeline schedules of the same name (Build > Pipeline schedules); their
