@@ -216,8 +216,10 @@ dast:target-image:
     - docker build -f ci/dast-target.Dockerfile --build-arg CI_IMAGE="$CI_IMAGE" -t "$DAST_TARGET_IMAGE" .
     - docker push "$DAST_TARGET_IMAGE"
 
+# rules repeated here: the template's own rules for `dast` would win over `extends`.
 dast:
-  extends: .dast-schedule
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "DAST mensuel"
   needs: [dast:target-image]
   services:
     - name: $DAST_TARGET_IMAGE
