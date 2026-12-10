@@ -163,14 +163,15 @@ build:firmware:
     - cd firmware && pio run -e esp32dev -e esp32dev-mock
 
 # --- scheduled security jobs --------------------------------------------------
-# Run by the pipeline schedules (Build > Pipeline schedules), or by hand with
-# Run pipeline and SCHEDULED_JOB=fuzz or SCHEDULED_JOB=dast.
+# Run by the pipeline schedules of the same name (Build > Pipeline schedules); their
+# Play button runs them now. Matched on the schedule description because the project
+# does not allow pipeline variables.
 
 .fuzz:
   extends: .in-ci-image
   stage: test
   rules:
-    - if: $SCHEDULED_JOB == "fuzz"
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "Fuzzing hebdomadaire"
   variables:
     FUZZ_SECONDS: "300"
 
@@ -200,7 +201,7 @@ fuzz:firmware-parsers:
 dast:
   needs: []
   rules:
-    - if: $SCHEDULED_JOB == "dast"
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "DAST mensuel"
   services:
     - name: $CI_IMAGE
       alias: platform
