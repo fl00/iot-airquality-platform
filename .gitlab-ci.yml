@@ -31,11 +31,13 @@ stages:
   - lint
   - test
   - build
+  - dast
   - secret-detection
 
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/DAST.gitlab-ci.yml
 
 sast:
   stage: test
@@ -165,6 +167,57 @@ build:firmware:
     - pip install --no-cache-dir platformio==6.2.0
     - cp firmware/include/secrets.example.h firmware/include/secrets.h
     - cd firmware && pio run -e esp32dev -e esp32dev-mock
+
+# --- scheduled security jobs --------------------------------------------------
+# Run by the pipeline schedules (Build > Pipeline schedules), or by hand with
+# Run pipeline and SCHEDULED_JOB=fuzz or SCHEDULED_JOB=dast.
+
+.fuzz:
+  extends: .in-ci-image
+  stage: test
+  rules:
+    - if: $SCHEDULED_JOB == "fuzz"
+  variables:
+    FUZZ_SECONDS: "300"
+
+# Decoding and validation of MQTT payloads, line protocol and stream event (ingestor/fuzz).
+fuzz:ingestor:
+  extends: .fuzz
+  script:
+    - cd ingestor/fuzz
+    - cargo +nightly fuzz run packet -- -max_total_time="$FUZZ_SECONDS"
+  artifacts:
+    when: on_failure
+    paths: [ingestor/fuzz/artifacts/]
+    expire_in: 30 days
+
+# PMS7003 and SCD41 parsers of the firmware, with AddressSanitizer and UBSan.
+fuzz:firmware-parsers:
+  extends: .fuzz
+  script:
+    - firmware/test_host/fuzz.sh
+  artifacts:
+    when: on_failure
+    paths: [fuzz-artifacts/]
+    expire_in: 30 days
+
+# The whole platform with simulated sensors runs as a service (scripts/dast-target.sh);
+# DAST crawls and attacks the dashboard through it.
+dast:
+  needs: []
+  rules:
+    - if: $SCHEDULED_JOB == "dast"
+  services:
+    - name: $CI_IMAGE
+      alias: platform
+      command:
+        - bash
+        - -c
+        - git clone -q "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" /w && cd /w && git checkout -q "$CI_COMMIT_SHA" && scripts/dast-target.sh
+  variables:
+    DAST_TARGET_URL: http://platform:8000
+    DAST_TARGET_CHECK_TIMEOUT: "900"
+    DAST_FULL_SCAN: "true"
 
 # --- requirements -------------------------------------------------------------
 

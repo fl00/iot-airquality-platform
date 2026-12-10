@@ -9,13 +9,19 @@ ARG NEXTEST_VERSION=0.9.152
 ARG LLVM_COV_VERSION=0.9.4
 ARG PROTOC_VERSION=35.1
 ARG NANOPB_VERSION=0.4.9
+ARG CARGO_FUZZ_VERSION=0.13.2
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      mosquitto nodejs python3 python3-venv unzip \
+      clang libclang-rt-14-dev mosquitto nodejs python3 python3-venv unzip \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=influx /usr/local/bin/influxd /usr/local/bin/influxd
+
+# nightly + cargo-fuzz: the scheduled fuzzing jobs (ingestor/fuzz, firmware/test_host/fuzz.sh)
+RUN rustup toolchain install nightly --profile minimal \
+ && cargo install --locked --quiet cargo-fuzz --version "${CARGO_FUZZ_VERSION}" \
+ && rm -rf /usr/local/cargo/registry
 
 RUN rustup component add clippy rustfmt llvm-tools-preview \
  && curl -fsSL "https://get.nexte.st/${NEXTEST_VERSION}/linux" | tar -xz -C /usr/local/cargo/bin \
