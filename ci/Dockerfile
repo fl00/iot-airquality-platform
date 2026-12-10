@@ -11,6 +11,7 @@ ARG PROTOC_VERSION=35.1
 ARG NANOPB_VERSION=0.4.9
 ARG CARGO_FUZZ_VERSION=0.13.2
 ARG CARGO_CYCLONEDX_VERSION=0.5.10
+ARG CARGO_AUDIT_VERSION=0.23.0
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -20,10 +21,11 @@ RUN apt-get update \
 COPY --from=influx /usr/local/bin/influxd /usr/local/bin/influxd
 
 # nightly + cargo-fuzz: the scheduled fuzzing jobs (ingestor/fuzz, firmware/test_host/fuzz.sh)
-# cargo-cyclonedx: the SBOM of the ingestor binaries (sbom:ingestor)
+# cargo-cyclonedx, cargo-audit: SBOM and RustSec audit of the ingestor (sbom:ingestor, audit:ingestor)
 RUN rustup toolchain install nightly --profile minimal \
  && cargo install --locked --quiet cargo-fuzz --version "${CARGO_FUZZ_VERSION}" \
  && cargo install --locked --quiet cargo-cyclonedx --version "${CARGO_CYCLONEDX_VERSION}" \
+ && cargo install --locked --quiet cargo-audit --version "${CARGO_AUDIT_VERSION}" \
  && rm -rf /usr/local/cargo/registry
 
 RUN rustup component add clippy rustfmt llvm-tools-preview \

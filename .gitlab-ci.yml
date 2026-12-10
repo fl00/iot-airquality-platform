@@ -91,6 +91,15 @@ lint:js:
     - node -c dashboard/static/js/stream.js
     - node -c dashboard/static/js/chart.js
 
+# RustSec advisories for the dependencies of the shipped binary (ingestor/Cargo.lock; the
+# fuzz crate is not shipped). Dependency Scanning reads the same lockfile, but its advisory
+# database lagged RustSec by weeks in December 2026. Yanked and unsound crates only warn.
+audit:ingestor:
+  extends: .in-ci-image
+  stage: lint
+  script:
+    - cd ingestor && cargo audit
+
 # The committed Python and Nanopb bindings must be what the .proto generates.
 # The Rust bindings are maintained by hand and checked by the end-to-end test.
 check:contracts:
@@ -312,7 +321,7 @@ requirements:
   image: busybox:1.37
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-  needs: [lint:rust, lint:python, lint:js, check:contracts, test:ingestor, test:e2e, test:firmware-host, build:ingestor, build:firmware]
+  needs: [lint:rust, audit:ingestor, lint:python, lint:js, check:contracts, test:ingestor, test:e2e, test:firmware-host, build:ingestor, build:firmware]
   script:
     - mkdir -p tmp && echo '{"1":"passed"}' > tmp/requirements.json
   artifacts:
