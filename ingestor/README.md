@@ -26,7 +26,8 @@ A packet is dropped, and counted, when any of these holds:
 - it cannot be decoded, or carries no sample;
 - `device_id` does not match `[A-Za-z0-9_-]{1,31}`;
 - the id in the topic differs from the id in the payload;
-- a float value is NaN or infinite.
+- a float value is NaN or infinite;
+- the timestamp is later than 2262-04-11, the last date InfluxDB can store.
 
 ## HTTP endpoint (`127.0.0.1:9100`)
 

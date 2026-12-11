@@ -102,7 +102,7 @@ The same port serves `GET /metrics` (Prometheus text format).
 | Node has no synchronised clock and is offline | Packets are not queued (they could not be dated on replay) | Yes, until NTP has synchronised once |
 | A sensor is disconnected | Its fields are 0, `status` = degraded; CO2 and pressure are not stored; the dashboard shows "Capteur manquant" | That sensor's values only |
 | Node stops publishing | Dashboard shows "Hors ligne" after 30 s | — |
-| Invalid packet (bad id, topic mismatch, non-finite value, undecodable) | Dropped and counted in `iot_packets_dropped_total` | That packet |
+| Invalid packet (bad id, topic mismatch, non-finite value, timestamp beyond 2262, undecodable) | Dropped and counted in `iot_packets_dropped_total` | That packet |
 | InfluxDB rejects a batch (malformed, or older than the retention period) | Batch dropped and logged; not retried | That batch |
 | InfluxDB unreachable or failing | Up to 5,000 samples are kept in memory (about 7 h for one node) and retried every 30 s | None up to the buffer size; then the oldest samples |
 | Ingestor stopped (`systemctl stop`, Ctrl-C) | Pending batch is written before exit | None for accepted packets |
@@ -181,6 +181,10 @@ make test
 | Ingestor unit tests | Packet validation, line protocol, AQI thresholds, stream event |
 | End-to-end test (`scripts/e2e_test.py`) | A packet published over MQTT is stored in InfluxDB and shown by the dashboard; rejected packets; InfluxDB outage and recovery; real history query; daily health report and its alert; flush on SIGTERM. Runs against private, temporary instances of Mosquitto and InfluxDB: an existing database is never touched |
 | Firmware host test (`firmware/test_host/run.sh`) | Sensor parsers and Protobuf encoding, decoded by the Python bindings. Runs when `NANOPB_DIR` is set |
+
+Security checks run in GitLab CI: Secret Detection, SAST and Dependency Scanning (with licences) in every pipeline, enforced by a security policy; fuzzing of the ingestor's packet decoding and of the firmware sensor parsers (`ingestor/fuzz`, `firmware/test_host/fuzz.sh`) every week; a DAST scan of the dashboard, running against the whole platform with simulated sensors (`scripts/dast-target.sh`), every month.
+
+Releases (tag `vX.Y.Z`) publish the ingestor binaries with a CycloneDX SBOM of the ingestor and of the firmware, all signed with Sigstore; see [deploy/README.md](deploy/README.md#releases). Firmware libraries are pinned to exact versions.
 
 Not covered by automation: the firmware on real hardware, and the browser side (JavaScript is only syntax-checked). Both are part of the [V1 validation](docs/V1_VALIDATION.md).
 

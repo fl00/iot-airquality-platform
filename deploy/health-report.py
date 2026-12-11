@@ -14,6 +14,9 @@ Environment:
   HEALTH_CSV       default /var/lib/iot-airquality/health.csv
   ALERT_URL        optional. Alerts are POSTed there as plain text (an ntfy topic URL
                    or any webhook). Without it, alerts only appear in the journal.
+  GITLAB_ALERT_URL, GITLAB_ALERT_TOKEN
+                   optional. GitLab HTTP alert endpoint and its authorization key: each
+                   problem is also sent there as one GitLab alert, which opens an incident.
 
 Exit status: 0 when healthy, 1 when at least one alert was raised.
 """
@@ -21,7 +24,9 @@ Exit status: 0 when healthy, 1 when at least one alert was raised.
 import csv
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -34,6 +39,8 @@ INFLUX_TOKEN = os.environ["INFLUXDB_TOKEN"]
 METRICS_URL = f"http://127.0.0.1:{os.getenv('METRICS_PORT', '9100')}/metrics"
 HEALTH_CSV = os.getenv("HEALTH_CSV", "/var/lib/iot-airquality/health.csv")
 ALERT_URL = os.getenv("ALERT_URL")
+GITLAB_ALERT_URL = os.getenv("GITLAB_ALERT_URL")
+GITLAB_ALERT_TOKEN = os.getenv("GITLAB_ALERT_TOKEN")
 
 EXPECTED_POINTS_PER_DAY = 86400 // 5  # one packet every 5 s
 MIN_COMPLETENESS_PCT = 99.0           # exit criterion of docs/V1_VALIDATION.md
@@ -74,6 +81,28 @@ def service_restarts(unit: str) -> str:
         return out.stdout.strip()
     except OSError:
         return ""
+
+
+def send_gitlab_alerts(alerts: list) -> None:
+    """One GitLab alert per problem. The fingerprint is the message without its figures, so the
+    daily repeats of an unresolved problem are grouped into one alert instead of new incidents."""
+    # shortcut: alerts are not resolved automatically when the problem disappears (no end_time
+    # sent); resolve them in GitLab, or send end_time for yesterday's problems if that gets tedious.
+    for device, msg in alerts:
+        payload = {
+            "title": f"{device}: {msg}" if device else msg,
+            "description": f"Daily health report of {socket.gethostname()}. See health.csv and docs/V1_VALIDATION.md.",
+            "severity": "high",
+            "fingerprint": f"{device}:{re.sub(r'[0-9.]+', 'N', msg)}",
+            "monitoring_tool": "iot-health-report",
+            "hosts": socket.gethostname(),
+        }
+        request = urllib.request.Request(GITLAB_ALERT_URL, data=json.dumps(payload).encode(), headers={
+            "Authorization": f"Bearer {GITLAB_ALERT_TOKEN}", "Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(request, timeout=15)
+        except OSError as ex:
+            print(f"Alert could not be sent to GITLAB_ALERT_URL: {ex}", file=sys.stderr)
 
 
 def main() -> int:
@@ -156,6 +185,8 @@ def main() -> int:
             urllib.request.urlopen(urllib.request.Request(ALERT_URL, data=text.encode()), timeout=15)
         except OSError as ex:
             print(f"Alert could not be sent to ALERT_URL: {ex}", file=sys.stderr)
+    if GITLAB_ALERT_URL and GITLAB_ALERT_TOKEN:
+        send_gitlab_alerts(alerts)
     return 1
 
 

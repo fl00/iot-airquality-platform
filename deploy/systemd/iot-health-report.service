@@ -6,7 +6,7 @@ After=iot-ingestor.service influxdb.service
 Type=oneshot
 User=iot-service
 Group=iot-service
-# INFLUXDB_TOKEN, and ALERT_URL if alerts must be sent somewhere
+# INFLUXDB_TOKEN, and ALERT_URL / GITLAB_ALERT_URL + GITLAB_ALERT_TOKEN if alerts must be sent somewhere
 EnvironmentFile=/etc/iot-airquality/env
 # Creates /var/lib/iot-airquality, where health.csv is kept
 StateDirectory=iot-airquality

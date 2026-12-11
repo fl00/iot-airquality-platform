@@ -1,16 +1,22 @@
 # GitLab CI: the checks of `make test`, plus lint, contract and build checks.
 #
 # Jobs run in the CI image (ci/Dockerfile), stored in this project's container registry:
-# ci:latest is built on main; a branch that changes the image builds and uses ci:<branch>.
+# ci:latest is built on main; a branch or a tag that changes the image builds and uses
+# ci:<branch or tag>.
 # To rebuild ci:latest by hand, run a pipeline on main with BUILD_CI_IMAGE=true.
+#
+# Jobs run on the project's own runners, on an ARM64 host (ci/RUNNER.md); the GitLab.com
+# shared runners are disabled for this project.
 
-# Branch and tag pipelines only: the security templates below do not run in merge
-# request pipelines, and the merge request shows the branch pipeline anyway.
+# Branch and tag pipelines only: the policy scans run in branch pipelines, and the
+# merge request shows the branch pipeline anyway.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
-    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH
+    # A branch or a tag whose image inputs differ from main builds its own image; otherwise
+    # it uses ci:latest, whose inputs are then the same (a release from main reuses it).
+    - if: $CI_COMMIT_TAG || ($CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH)
       changes:
         paths: [ci/Dockerfile, ci/requirements.txt, dashboard/requirements.txt]
         compare_to: refs/heads/main
@@ -25,37 +31,47 @@ workflow:
 
 variables:
   CI_IMAGE: $CI_REGISTRY_IMAGE/ci:latest
+  RELEASE_TAG_PATTERN: /^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/
+  DAST_TARGET_IMAGE: $CI_REGISTRY_IMAGE/dast-target:$CI_COMMIT_SHORT_SHA
 
 stages:
   - image
   - lint
   - test
   - build
-  - secret-detection
+  - release
+  - dast
 
+# Secret Detection, SAST and Dependency Scanning (SBOM, licences) are not configured here:
+# the scan execution policy of flmb-group/iot-airquality-platform-security-policy-project
+# adds them to every pipeline (Secure > Policies).
 include:
-  - template: Security/SAST.gitlab-ci.yml
-  - template: Security/Secret-Detection.gitlab-ci.yml
-
-sast:
-  stage: test
-
-secret_detection:
-  stage: secret-detection
+  - template: Security/DAST.gitlab-ci.yml
 
 default:
   interruptible: true
 
+# Image builds use rootless Buildah (user "build", no privileged mode) on the runner
+# tagged `buildah`, the only one allowed the user namespaces it needs (ci/RUNNER.md).
+.buildah:
+  image:
+    name: quay.io/buildah/stable:v1.46.1
+    docker:
+      user: build
+  tags: [buildah]
+  variables:
+    BUILDAH_ISOLATION: chroot
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | buildah login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+
 ci-image:
+  extends: .buildah
   stage: image
-  image: docker:29.1
-  services: [docker:29.1-dind]
   rules:
     - if: $BUILD_CI_IMAGE == "true"
   script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-    - docker build -f ci/Dockerfile -t "$CI_IMAGE" .
-    - docker push "$CI_IMAGE"
+    - buildah build -f ci/Dockerfile -t "$CI_IMAGE" .
+    - buildah push "$CI_IMAGE"
 
 .in-ci-image:
   image: $CI_IMAGE
@@ -85,6 +101,15 @@ lint:js:
   script:
     - node -c dashboard/static/js/stream.js
     - node -c dashboard/static/js/chart.js
+
+# RustSec advisories for the dependencies of the shipped binary (ingestor/Cargo.lock; the
+# fuzz crate is not shipped). Dependency Scanning reads the same lockfile, but its advisory
+# database lagged RustSec by weeks in December 2026. Yanked and unsound crates only warn.
+audit:ingestor:
+  extends: .in-ci-image
+  stage: lint
+  script:
+    - cd ingestor && cargo audit
 
 # The committed Python and Nanopb bindings must be what the .proto generates.
 # The Rust bindings are maintained by hand and checked by the end-to-end test.
@@ -130,27 +155,50 @@ test:firmware-host:
 
 # Static (musl) binaries: they run on any Linux distribution of the same architecture.
 # aarch64 covers the Raspberry Pi (64-bit OS) and an Ubuntu VM on Apple Silicon.
+# cargo-auditable embeds the dependency list in the binary: `cargo audit bin` checks a
+# deployed binary for known vulnerabilities. The runner adds a SLSA provenance statement.
+# Both targets build on the same machine: the ingestor has no C dependency, so the
+# linker bundled with Rust (rust-lld) cross-links the other architecture.
 build:ingestor:
   stage: build
   image: rust:1.100-alpine
   needs: []
+  variables:
+    CARGO_AUDITABLE_VERSION: 0.7.8
+    RUNNER_GENERATE_ARTIFACTS_METADATA: "true"
   parallel:
     matrix:
-      - ARCH: x86_64
-        RUNNER: saas-linux-small-amd64
-      - ARCH: aarch64
-        RUNNER: saas-linux-small-arm64
-  tags: [$RUNNER]
+      - ARCH: [x86_64, aarch64]
   script:
     - cd ingestor
-    - cargo build --locked --release --target "$ARCH-unknown-linux-musl"
+    - rustup target add "$ARCH-unknown-linux-musl"
+    - cargo install --locked --quiet cargo-auditable --version "$CARGO_AUDITABLE_VERSION"
+    # rust-lld for the other architecture only: the host's own builds need the system linker.
+    - if [ "$ARCH" != "$(uname -m)" ]; then export "CARGO_TARGET_$(echo "$ARCH" | tr a-z A-Z)_UNKNOWN_LINUX_MUSL_LINKER=rust-lld"; fi
+    - cargo auditable build --locked --release --target "$ARCH-unknown-linux-musl"
     - cp "target/$ARCH-unknown-linux-musl/release/iot-airquality-ingestor" "../iot-airquality-ingestor-$ARCH"
   artifacts:
-    name: ingestor-$ARCH
+    name: iot-airquality-ingestor-$ARCH  # also names the provenance: iot-airquality-ingestor-$ARCH-metadata.json
     paths: [iot-airquality-ingestor-$ARCH]
     expire_in: 30 days
 
-# Compile check only: the firmware embeds Wi-Fi and MQTT credentials (secrets.h),
+# SBOM of both binaries (one per target: dependencies can differ by platform).
+sbom:ingestor:
+  extends: .in-ci-image
+  stage: build
+  script:
+    - cd ingestor
+    - |
+      for ARCH in x86_64 aarch64; do
+        cargo cyclonedx --format json --spec-version 1.5 --target "$ARCH-unknown-linux-musl" \
+          --override-filename "iot-airquality-ingestor-$ARCH.cdx"
+      done
+    - mv iot-airquality-ingestor-*.cdx.json ..
+  artifacts:
+    paths: [iot-airquality-ingestor-*.cdx.json]
+    expire_in: 30 days
+
+# Compile check and SBOM only: the firmware embeds Wi-Fi and MQTT credentials (secrets.h),
 # so a binary built here with the placeholder values is not published.
 build:firmware:
   stage: build
@@ -165,3 +213,128 @@ build:firmware:
     - pip install --no-cache-dir platformio==6.2.0
     - cp firmware/include/secrets.example.h firmware/include/secrets.h
     - cd firmware && pio run -e esp32dev -e esp32dev-mock
+    - python3 tools/sbom.py "${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}" > ../iot-airquality-firmware.cdx.json
+  artifacts:
+    paths: [iot-airquality-firmware.cdx.json]
+    expire_in: 30 days
+
+# --- release ------------------------------------------------------------------
+# Pushing a tag vX.Y.Z (protected: maintainers only) publishes a release: the ingestor
+# binaries and the SBOMs go to the generic package registry, each with a Sigstore
+# signature bundle (keyless: the certificate names this pipeline). See deploy/README.md.
+
+check:version:
+  stage: lint
+  image: busybox:1.37
+  rules:
+    - if: $CI_COMMIT_TAG =~ $RELEASE_TAG_PATTERN
+  script:
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - grep -qx "version = \"${VERSION%%-*}\"" ingestor/Cargo.toml || { echo "tag $CI_COMMIT_TAG does not match the version in ingestor/Cargo.toml"; exit 1; }
+
+# No `needs`: runs only once every lint, test, build and policy scan job of the tag has passed.
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:v1.138.0
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ $RELEASE_TAG_PATTERN
+  dependencies: [build:ingestor, sbom:ingestor, build:firmware]
+  id_tokens:
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
+  variables:
+    GIT_DEPTH: "0"
+    COSIGN_VERSION: 3.1.6
+    COSIGN_SHA256_amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+    COSIGN_SHA256_arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+    GLAB_ENABLE_CI_AUTOLOGIN: "true"
+  script:
+    - if [ "$(uname -m)" = aarch64 ]; then A=arm64 SUM=$COSIGN_SHA256_arm64; else A=amd64 SUM=$COSIGN_SHA256_amd64; fi
+    - wget -qO /usr/local/bin/cosign "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-$A"
+    - echo "$SUM  /usr/local/bin/cosign" | sha256sum -c -
+    - chmod +x /usr/local/bin/cosign
+    - mkdir dist && mv iot-airquality-* dist/
+    - for f in dist/*; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"; done
+    - PREVIOUS=$(git describe --tags --abbrev=0 "$CI_COMMIT_TAG^" 2>/dev/null || true)
+    - git log --no-merges --format='- %s (%h)' "${PREVIOUS:+$PREVIOUS..}$CI_COMMIT_TAG" > release-notes.md
+    - glab release create "$CI_COMMIT_TAG" dist/* --use-package-registry --package-name iot-airquality-platform --notes-file release-notes.md
+
+# --- scheduled security jobs --------------------------------------------------
+# Run by the pipeline schedules of the same name (Build > Pipeline schedules); their
+# Play button runs them now. Matched on the schedule description because the project
+# does not allow pipeline variables.
+
+.fuzz:
+  extends: .in-ci-image
+  stage: test
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "Fuzzing hebdomadaire"
+  variables:
+    FUZZ_SECONDS: "300"
+
+# Decoding and validation of MQTT payloads, line protocol and stream event (ingestor/fuzz).
+fuzz:ingestor:
+  extends: .fuzz
+  script:
+    - cd ingestor/fuzz
+    - cargo +nightly fuzz run packet -- -max_total_time="$FUZZ_SECONDS"
+  artifacts:
+    when: on_failure
+    paths: [ingestor/fuzz/artifacts/]
+    expire_in: 30 days
+
+# PMS7003 and SCD41 parsers of the firmware, with AddressSanitizer and UBSan.
+fuzz:firmware-parsers:
+  extends: .fuzz
+  script:
+    - firmware/test_host/fuzz.sh
+  artifacts:
+    when: on_failure
+    paths: [fuzz-artifacts/]
+    expire_in: 30 days
+
+# The whole platform with simulated sensors runs as a service (scripts/dast-target.sh),
+# from an image holding this commit; DAST crawls and attacks the dashboard through it.
+.dast-schedule:
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "DAST mensuel"
+
+dast:target-image:
+  extends: [.dast-schedule, .buildah]
+  stage: build
+  needs:
+    - job: ci-image
+      optional: true
+  script:
+    - buildah build -f ci/dast-target.Dockerfile --build-arg CI_IMAGE="$CI_IMAGE" -t "$DAST_TARGET_IMAGE" .
+    - buildah push "$DAST_TARGET_IMAGE"
+
+# rules repeated here: the template's own rules for `dast` would win over `extends`.
+dast:
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION == "DAST mensuel"
+  needs: [dast:target-image]
+  services:
+    - name: $DAST_TARGET_IMAGE
+      alias: platform
+  variables:
+    DAST_TARGET_URL: http://platform:8000
+    DAST_TARGET_CHECK_TIMEOUT: "300"
+    DAST_FULL_SCAN: "true"
+
+# --- requirements -------------------------------------------------------------
+
+# Requirement R0 (iid 1, step 1 of the V1 commissioning): every automated check passes on main.
+# The other requirements (V1 exit criteria) are verified by hand.
+requirements:
+  stage: .post
+  image: busybox:1.37
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: [lint:rust, audit:ingestor, lint:python, lint:js, check:contracts, test:ingestor, test:e2e, test:firmware-host, build:ingestor, build:firmware]
+  script:
+    - mkdir -p tmp && echo '{"1":"passed"}' > tmp/requirements.json
+  artifacts:
+    reports:
+      requirements_v2: tmp/requirements.json

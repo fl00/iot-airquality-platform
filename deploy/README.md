@@ -46,6 +46,40 @@ ALERT_URL=https://ntfy.sh/<a-topic-name-only-you-know>
 
 Any URL accepting a plain-text POST works (ntfy, self-hosted or not, or a webhook). The alert text contains device ids and figures, nothing else. Without `ALERT_URL`, alerts are visible with `systemctl --failed` and `journalctl -u iot-health-report`.
 
+To also track alerts in GitLab, add the URL and the authorization key of the project's HTTP alert endpoint (Settings > Monitor > Alerts, integration `health-report`, View credentials):
+
+```
+GITLAB_ALERT_URL=https://gitlab.com/flmb-group/iot-airquality-platform/alerts/notify/health-report/<id>.json
+GITLAB_ALERT_TOKEN=<authorization key>
+```
+
+Each problem becomes one GitLab alert, and "Create an incident" in the alert settings opens an incident for it. The repeats of a problem on the following days are grouped into the same alert. Alerts are not resolved automatically: resolve them in GitLab once the problem is fixed. The host needs outbound HTTPS access to gitlab.com.
+
+## Releases
+
+A tag `vX.Y.Z` (protected: maintainers only; `X.Y.Z` must be the version in `ingestor/Cargo.toml`) runs the whole pipeline, then publishes a GitLab release. Its files are in the generic package registry (Deploy > Package registry > `iot-airquality-platform`):
+
+| File | Content |
+| :--- | :--- |
+| `iot-airquality-ingestor-x86_64`, `-aarch64` | Static ingestor binaries; they embed their dependency list ([cargo-auditable](https://github.com/rust-secure-code/cargo-auditable)) |
+| `iot-airquality-ingestor-*.cdx.json` | CycloneDX SBOM of each binary |
+| `iot-airquality-ingestor-*-metadata.json` | SLSA provenance of each binary, recorded by the GitLab runner: source commit, pipeline, binary digest |
+| `iot-airquality-firmware.cdx.json` | CycloneDX SBOM of the firmware: libraries and Arduino framework. The firmware binary itself is not published, as it embeds the site credentials |
+| `*.sigstore.json` | Sigstore signature bundle of each file above |
+
+The signatures are keyless: the certificate names the GitLab pipeline that built the file. To check a binary before installing it (the project is private: the token needs `read_api`):
+
+```bash
+TAG=v1.0.0 FILE=iot-airquality-ingestor-aarch64
+URL=https://gitlab.com/api/v4/projects/flmb-group%2Fiot-airquality-platform/packages/generic/iot-airquality-platform/$TAG
+for f in "$FILE" "$FILE.sigstore.json"; do curl -fsSL -H "PRIVATE-TOKEN: $GITLAB_TOKEN" -o "$f" "$URL/$f"; done
+cosign verify-blob --bundle "$FILE.sigstore.json" --certificate-oidc-issuer https://gitlab.com \
+  --certificate-identity "https://gitlab.com/flmb-group/iot-airquality-platform//.gitlab-ci.yml@refs/tags/$TAG" "$FILE"
+cargo audit bin "$FILE"   # known vulnerabilities in the dependencies built into the binary
+```
+
+`deploy-baremetal.sh` still installs a binary built on the host; installing releases is the next step (continuous deployment).
+
 ## Operations
 
 ```bash
