@@ -255,7 +255,16 @@ release:
     - echo "$SUM  /usr/local/bin/cosign" | sha256sum -c -
     - chmod +x /usr/local/bin/cosign
     - mkdir dist && mv iot-airquality-* dist/
-    - for f in dist/*; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"; done
+    # The public Rekor log sometimes refuses new entries for a while (HTTP 500): retry each
+    # file with a growing pause (up to 5 min) instead of failing the release on the first refusal.
+    - |
+      for f in dist/*; do
+        for try in 1 2 3 4 5; do
+          cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" && break
+          [ "$try" -lt 5 ] || exit 1
+          echo "Signing $f failed (try $try), retrying in $((try * 30)) s"; sleep $((try * 30))
+        done
+      done
     - PREVIOUS=$(git describe --tags --abbrev=0 "$CI_COMMIT_TAG^" 2>/dev/null || true)
     - git log --no-merges --format='- %s (%h)' "${PREVIOUS:+$PREVIOUS..}$CI_COMMIT_TAG" > release-notes.md
     - glab release create "$CI_COMMIT_TAG" dist/* --use-package-registry --package-name iot-airquality-platform --notes-file release-notes.md
